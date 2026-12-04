@@ -153,6 +153,26 @@ def score_game(feats, weights):
     return e / (1.0 + e)
 
 
+def sustain_discount(g):
+    """Discount for an unsustainably steep 14-day log-growth trend.
+
+    Picked false positives have a much steeper 14-day log slope than
+    picked breakouts (median 0.36 vs 0.20 on the practice snapshots):
+    a near-vertical log trend over 14 days is usually a launch spike
+    that fades within days, and the fitted trees overweight it. Above
+    a slope of 0.30 the probability is scaled down linearly, never
+    below 0.7x, so steady growers are untouched and steep risers are
+    only demoted, never removed.
+    """
+    d = g.get("daily_visits") or []
+    if len(d) < 2:
+        return 1.0
+    slope14 = ols_slope([math.log1p(v) for v in d])
+    if slope14 <= 0.30:
+        return 1.0
+    return max(0.7, 1.0 - 1.1 * (slope14 - 0.30))
+
+
 def rank_snapshot(snap, weights):
     games = snap.get("games", [])
     est_med, plat = week_stats(games)
@@ -160,7 +180,7 @@ def rank_snapshot(snap, weights):
     for g in games:
         if g.get("visits", 0) < 25000:
             feats = game_features(g, est_med, plat)
-            scored.append((score_game(feats, weights), g["id"]))
+            scored.append((score_game(feats, weights) * sustain_discount(g), g["id"]))
     # Highest probability first; id breaks ties so output is deterministic.
     scored.sort(key=lambda p: (-p[0], p[1]))
     k = k_policy(est_med)
