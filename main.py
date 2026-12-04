@@ -5,11 +5,11 @@ with at most 10 eligible game ids (visits < 25000), likeliest first.
 
 Method: a 120-tree depth-2 logistic gradient-boosting model (weights.json,
 fitted on the 12 public practice snapshots) scores every eligible game on
-21 features -- recent-visit levels, robust growth, log-trends, spikes,
-favorite share, session length, age, and two week-level regime stats
-(established-game median growth and platform drift). A week-regime rule
-then caps how many games are named: 0 in a dead week, 3 in a quiet week,
-6 in a normal week, 10 in a viral week.
+22 features -- recent-visit levels including the peak of the last 3 days,
+robust growth, log-trends, spikes, favorite share, session length, age,
+and two week-level regime stats (established-game median growth and
+platform drift). A week-regime rule then caps how many games are named:
+0 in a dead week, 3 in a quiet week, 6 in a normal week, 10 in a viral week.
 
 Usage: python3 main.py [input.in [output.out]]
   - input defaults to the single *.in file in /input, else stdin
@@ -91,6 +91,13 @@ def game_features(g, est_med, plat):
     lastnz = median(nz_last7) if nz_last7 else 0.0
     firstnz = median(nz_first7) if nz_first7 else 0.0
     rg = math.log(max(1e-6, lastnz / max(1.0, firstnz))) if firstnz > 0 else 0.0
+    # Bound rg: when a game's last-7 nonzero median collapses toward zero
+    # the 1e-6 floor above yields about -13.8 (z near -27), far outside
+    # the fitted range (practice games sit in [-1.2, 2.6]). A hidden game
+    # that died in its last week could hit that floor; clipping keeps the
+    # direction (strong decline still lands in the lowest bin) while the
+    # standardized value stays in a sane range. No-op on all practice data.
+    rg = max(-4.0, min(4.0, rg))
     slope = ols_slope([math.log1p(v) for v in last7])
     slope14 = ols_slope([math.log1p(v) for v in d])
     spike = max(d) / max(1.0, med7) if d else 0.0
@@ -106,10 +113,14 @@ def game_features(g, est_med, plat):
     fav_slope = favpct * slope
     nz_last3 = [v for v in last3 if v > 0]
     logmed3nz = math.log1p(median(nz_last3)) if nz_last3 else 0.0
+    # Peak recent level: the median smooths a single breakout day away,
+    # but a game whose last 3 days contain one very big day is showing a
+    # launch spike that the median (med3) hides. log1p keeps it bounded.
+    logmax3 = math.log1p(max(last3)) if last3 else 0.0
     return [1.0, math.log1p(med3), math.log1p(med7), math.log1p(last1),
             math.log1p(mean3), rg, slope, slope14, spike, favpct, sess,
             logage, is_new, nzfrac, logvisits, logneed, est_med, plat,
-            slope_new, fav_slope, logmed3nz]
+            slope_new, fav_slope, logmed3nz, logmax3]
 
 
 def k_policy(est_med):
